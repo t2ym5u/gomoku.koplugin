@@ -88,12 +88,17 @@ function GomokuScreen:buildLayout()
     local is_landscape = self:isLandscape()
 
     local title_bar = self:buildTitleBar(_("Gomoku"), function()
-        return {
+        local items = {
             { text = _("New game"),                 callback = function() self:onNewGame() end },
             { text = self:_getDiffButtonText(),     callback = function() self:openDifficultyMenu() end },
             { text = self:_getPlayersButtonText(),  callback = function() self:openPlayersMenu() end },
             self:makeRulesButtonConfig(GAME_RULES_EN, GAME_RULES_FR),
         }
+        -- Only on the human's turn against the AI, right after "New game".
+        if self:canSuggest() then
+            table.insert(items, 2, { text = _("Suggest a move"), callback = function() self:onSuggest() end })
+        end
+        return items
     end)
 
     local controls_w = self:getControlsWidth()
@@ -113,6 +118,7 @@ function GomokuScreen:buildLayout()
     local budget_w, budget_h = self:getBoardBudget(title_bar, controls)
     self.board_widget = GomokuBoardWidget:new{
         board        = self.board,
+        suggestion   = self.suggestion,
         max_size     = math.min(budget_w, budget_h) - frame_extra,
         onCellAction = function(r, c) self:onCellAction(r, c) end,
     }
@@ -168,6 +174,7 @@ function GomokuScreen:onCellAction(r, c)
 
     local result = board:placeStone(r, c)
     if result == "occupied" then return end
+    self:clearSuggestion()
 
     self.board_widget:refresh()
     self.plugin:saveState(self:serializeState())
@@ -193,6 +200,7 @@ function GomokuScreen:onUndo()
     if ok and players == 1 then self.board:undoMove() end
     if ok then
         self:cancelScheduled()  -- a pending AI reply was to the undone position
+        self:clearSuggestion()
         self.board_widget:refresh()
         self.plugin:saveState(self:serializeState())
         self:updateStatus()
@@ -232,11 +240,59 @@ function GomokuScreen:triggerAI()
 end
 
 -- ---------------------------------------------------------------------------
+-- Suggest a move (1-player mode, on the human's turn)
+--
+-- The engine searches for the human's side at the Hard level (which has no
+-- noise), so a suggestion never takes longer than the AI's own Hard move.
+-- Deferred like the AI's move; the board widget marks the cell without
+-- playing it, and the next move, undo or new game clears it.
+-- ---------------------------------------------------------------------------
+
+function GomokuScreen:canSuggest()
+    return self.plugin:getSetting("players", 1) == 1
+        and self.board.status == "playing"
+        and self:_isHumanTurn()
+end
+
+-- Drops the mark and any suggestion still being worked out.
+function GomokuScreen:clearSuggestion()
+    self._suggest_seq = (self._suggest_seq or 0) + 1
+    self.suggestion = nil
+    if self.board_widget then self.board_widget.suggestion = nil end
+end
+
+function GomokuScreen:onSuggest()
+    if not self:canSuggest() then return end
+    self:clearSuggestion()
+    local seq = self._suggest_seq
+    self:updateStatus(_("Thinking…"))
+    self:schedule(0.05, function()
+        if seq == self._suggest_seq then self:showSuggestion() end
+    end)
+end
+
+function GomokuScreen:findSuggestion()
+    local L = GomokuBoard.AI_LEVELS.hard
+    local move = self.board:getAIMove(L.depth, L.budget, { width = L.width })
+    return move and { r = move.r, c = move.c }
+end
+
+function GomokuScreen:showSuggestion()
+    local move = self:canSuggest() and self:findSuggestion()
+    if move then
+        self.suggestion = move
+        self.board_widget.suggestion = move
+    end
+    self:updateStatus()
+end
+
+-- ---------------------------------------------------------------------------
 -- New game
 -- ---------------------------------------------------------------------------
 
 function GomokuScreen:onNewGame()
     self:cancelScheduled()  -- an AI move still pending belongs to the old game
+    self:clearSuggestion()
     self.board = GomokuBoard:new()
     self.board:reset()
     self.plugin:saveState(self.board:serialize())
@@ -262,6 +318,8 @@ end
 -- ---------------------------------------------------------------------------
 
 function GomokuScreen:updateStatus(msg)
+    -- Any move clears the suggestion first, so this lasts until the next one.
+    if not msg and self.suggestion then msg = _("Suggested move highlighted") end
     local status
     if msg then
         status = msg
@@ -318,6 +376,7 @@ function GomokuScreen:openPlayersMenu()
         },
         current_id = self.plugin:getSetting("players", 1),
         on_select  = function(id)
+            self:clearSuggestion()
             self.plugin:saveSetting("players", id)
             local btn = self.top_buttons and self.top_buttons:getButtonById("players_btn")
             if btn then btn:setText(self:_getPlayersButtonText(), btn.width) end

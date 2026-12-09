@@ -16,6 +16,7 @@ local C_BLACK  = Blitbuffer.COLOR_BLACK    -- black stone
 local C_WHITE  = Blitbuffer.COLOR_WHITE    -- white stone
 local C_WB     = Blitbuffer.COLOR_BLACK    -- white stone border
 local C_LAST   = Blitbuffer.COLOR_GRAY_4   -- last-move dot
+local C_SUGGEST = Blitbuffer.COLOR_BLACK   -- suggested-move frame
 
 -- ---------------------------------------------------------------------------
 -- GomokuBoardWidget
@@ -23,6 +24,7 @@ local C_LAST   = Blitbuffer.COLOR_GRAY_4   -- last-move dot
 
 local GomokuBoardWidget = GridWidgetBase:extend{
     board        = nil,
+    suggestion   = nil,   -- { r, c } marked by "Suggest a move", not played
     size_ratio   = 0.85,
     onCellAction = nil,
 }
@@ -50,8 +52,8 @@ function GomokuBoardWidget:paintTo(bb, x, y)
     bb:paintRect(x, y, self.dimen.w, self.dimen.h, C_BOARD)
 
     -- Grid lines
-    local thin  = 1
-    local thick = math.max(2, math.floor(math.min(cw, ch) * 0.06))
+    local thin  = self:lineWidth(1)
+    local thick = self:lineWidth(math.max(2, math.floor(math.min(cw, ch) * 0.06)))
     -- Inner lines first, then the border on top: drawn in one pass, each
     -- thin line painted over the thick border it crosses and notched it.
     for i = 1, n - 1 do
@@ -98,6 +100,18 @@ function GomokuBoardWidget:paintTo(bb, x, y)
                 end
             end
         end
+    end
+
+    -- Suggested move: a thick frame where the stone would go.
+    local sug = self.suggestion
+    if sug then
+        local cx = x + math.floor((sug.c - 1) * cw)
+        local cy = y + math.floor((sug.r - 1) * ch)
+        local st = math.max(2, math.floor(math.min(cew, ceh) * 0.14))
+        bb:paintRect(cx + pad,           cy + pad,           pw, st, C_SUGGEST)
+        bb:paintRect(cx + pad,           cy + pad + ph - st, pw, st, C_SUGGEST)
+        bb:paintRect(cx + pad,           cy + pad,           st, ph, C_SUGGEST)
+        bb:paintRect(cx + pad + pw - st, cy + pad,           st, ph, C_SUGGEST)
     end
 end
 
